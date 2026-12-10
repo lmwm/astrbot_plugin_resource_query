@@ -180,8 +180,8 @@ class UpdateModule(ModuleBase):
                     f"需要更新：{'是' if has_update else '否'}"
                 )
                 await say(
-                    f"版本：v{current} → v{latest or '未知'}\n"
-                    f"提交：{remote_commit[:7] or '未知'}\n"
+                    f"　版本：v{current} → v{latest or '未知'}\n"
+                    f"　提交：{remote_commit[:7] or '未知'}\n"
                 )
 
                 if not force and not has_update:
