@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import shutil
 import time
 from pathlib import Path
@@ -18,7 +17,6 @@ from typing import ClassVar
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from ...common.module_log import log_separator, module_logger
-from ...common.utils import parse_int
 from ...core import dependencies
 from ...core.module import ModuleBase
 from ...core.streaming import deliver_text_stream
@@ -78,6 +76,7 @@ _REMOVED_CONFIG_KEYS = (
     "message_received",
     "message_error",
     "message_missing_deps",
+    "jm_max_concurrent",
 )
 
 
@@ -147,9 +146,6 @@ class JMModule(ModuleBase):
             legacy_dir=self._data_root / "JMDownload",
             option_file=self.get_config_path() / "option.yaml",
         )
-        self._semaphore: asyncio.Semaphore | None = None
-        self._semaphore_limit = 0
-        # 正在进行的下载任务；供 /jm LS 查询，任务结束后移除
         self._tasks: list[dict] = []
 
     #  元信息
@@ -439,29 +435,11 @@ class JMModule(ModuleBase):
     async def _stream_downloads(
         self, album_ids: list[int], force: bool, confirmed: bool, writer
     ) -> None:
-        # 单个任务直接执行；多个任务并发写入同一条流，文本按写入顺序追加
-        if len(album_ids) == 1:
-            await self._stream_download(album_ids[0], force, confirmed, writer)
-            return
-
-        tasks = [
-            asyncio.create_task(
-                self._stream_download(album_id, force, confirmed, writer)
-            )
-            for album_id in album_ids
-        ]
-        try:
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for album_id, result in zip(album_ids, results):
-                if isinstance(result, BaseException):
-                    await writer.write(
-                        f"\nJM{album_id} 处理失败：{type(result).__name__}: {result}\n"
-                    )
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        # 多个 ID 按发送顺序排队，一次只下载一个，避免并发任务
+        for index, album_id in enumerate(album_ids):
+            if index:
+                await writer.write("\n")
+            await self._stream_download(album_id, force, confirmed, writer)
 
     async def _stream_download(
         self, album_id: int, force: bool, confirmed: bool, writer
@@ -558,20 +536,13 @@ class JMModule(ModuleBase):
         chapter_text = f"{info.chapter_count:03d}"
         yield f"\n开始下载（{chapter_text} 章 / {page_text} 页）…\n"
 
-        config = self._service.config or self.load_module_config()
-        task["status"] = "等待下载槽"
-        async with self._get_semaphore(config):
-            if task.get("cancelled"):
-                task["status"] = "已取消"
-                yield f"\n已取消下载：JM{album_id}\n"
-                return
-            task["status"] = "下载中"
-            result = await self._service.download(
-                album_id,
-                progress=record,
-                force=force,
-                info=info,
-            )
+        task["status"] = "下载中"
+        result = await self._service.download(
+            album_id,
+            progress=record,
+            force=force,
+            info=info,
+        )
         task["status"] = "收尾中"
 
         # 取消请求优先于库返回的错误；取消晚于完成时按完成处理
@@ -741,14 +712,4 @@ class JMModule(ModuleBase):
         title = pick_display_name(info.oname, info.name)
         return title or "未知"
 
-    #  并发控制
-
-    def _get_semaphore(self, config: dict) -> asyncio.Semaphore:
-        # 按配置限制同时下载的漫画数；配置变化时重建
-        limit = max(1, parse_int(config.get("jm_max_concurrent"), 2))
-
-        if self._semaphore is None or self._semaphore_limit != limit:
-            self._semaphore = asyncio.Semaphore(limit)
-            self._semaphore_limit = limit
-
-        return self._semaphore
+    #  任务状态（/jm LS 只读）

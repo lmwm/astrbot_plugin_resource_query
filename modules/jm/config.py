@@ -128,13 +128,6 @@ CONFIG_FIELDS = {
         ),
         "default": _option_default("client", "postman", "meta_data", "cookies"),
     },
-    "jm_max_concurrent": {
-        "label": "同时下载任务数",
-        "type": "int",
-        "group": "option",
-        "hint": "插件同时运行的漫画下载数，属于插件调度，不写入 option.yaml",
-        "default": 2,
-    },
 }
 
 # 下载参数的字段映射：表单字段 → option.yaml 的键
