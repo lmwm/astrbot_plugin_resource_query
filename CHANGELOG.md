@@ -7,7 +7,7 @@
 ### 验证
 
 - `metadata.yaml` 解析通过，`support_platforms` 为 `["qq_official", "weixin_oc"]`；`compileall` 通过；`ruff check .` 15 条存量无新增。
-- 实机 `query update` 6.59.0 → 6.59.1 重载成功（待执行）。
+- 实机 `query update` 6.59.0 → 6.59.1（`99b38b3`）重载成功；部署目录 `metadata.yaml` 的 `support_platforms` 为 `qq_official`、`weixin_oc`。
 
 ## v6.59.0 (2026-12-10)
 
