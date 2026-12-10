@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import ClassVar
 
-from astrbot.core.utils.astrbot_path import get_astrbot_data_path
+from astrbot.api.util import get_astrbot_data_path
 
 from ...common.module_log import log_separator, module_logger
 from ...core import dependencies
