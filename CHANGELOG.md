@@ -13,7 +13,7 @@
 - `.tmp/test_option_214.py` 通过：运行环境 jmcomic 2.7.14 下 `JmAsyncDownloader`、`download_album_async` 存在，`load_option` 构造成功（`base_dir` 正确、`log=false`、图片并发 20）。
 - `.tmp/test_jm_214_download.py` 通过：jmcomic 2.7.14 真实下载 `JM 1200169` 共 26 张，`manifest` 图片顺序正常。
 - 运行环境 `jmcomic` 已升至 2.7.14（删除旧 `jmcomic-2.7.11.dist-info`，`curl_cffi` 0.16.3 正常）。
-- 实机 `query update` 部署与真实下载验证待执行。
+- 实机 `query update` 6.58.1 → 6.59.0（`bf481c9`）重载成功；`jm help`、`jm 1200169` 实测正常（26 页，已下载标记正确）。
 
 ## v6.58.1 (2026-11-11)
 
