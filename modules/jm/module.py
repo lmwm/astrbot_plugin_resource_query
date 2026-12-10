@@ -693,10 +693,9 @@ class JMModule(ModuleBase):
         chapter_items = [
             chapter for chapter in (info.chapters or []) if isinstance(chapter, dict)
         ]
-        # 单章节本子的 pname 往往等于完整本子标题，消息里改用简短名（oname 优先），
-        # 与下载目录名保持一致；多章节仍用每章自己的标题
+        # 单章节本子的 pname 往往等于完整本子标题；下载消息不显示本子名称，
+        # 多章节仍用每章自己的标题
         single_chapter = len(chapter_items) == 1
-        brief_title = self._message_title(info)
         # 所有章节合并到 {chapter}：有几章就输出几行，不写死前 5 章
         chapter_lines: list[str] = []
         for chapter in chapter_items:
@@ -706,9 +705,7 @@ class JMModule(ModuleBase):
             page_text = f"{pages:03d}页" if pages > 0 else "页数未知"
             flag = all_downloaded or chapter.get("downloaded") is True
             mark = "√" if flag else "×"
-            name = str(chapter.get("name") or "").strip()
-            if single_chapter:
-                name = brief_title
+            name = "" if single_chapter else str(chapter.get("name") or "").strip()
             title = f" {name}" if name else ""
             # [√]/[×] 紧贴章节文字：宽度与 ID+全角空格、汇总两全角空格一致
             chapter_lines.append(
