@@ -189,6 +189,7 @@ class UpdateModule(ModuleBase):
                     end("skip")
                     return {"ok": True, "message": ""}
 
+                await say("正在下载并替换插件文件…\n")
                 result = await do_update(proxy, retries, sha=remote_commit)
                 sha = str(result.get("sha") or "")
                 logger.info(
@@ -209,6 +210,7 @@ class UpdateModule(ModuleBase):
 
                 # 重载会卸载当前插件，先记录再发起
                 logger.info("开始重载插件")
+                await say("正在重载插件…\n")
 
                 reload = await reload_plugin(self._context)
                 if not reload.get("ok"):

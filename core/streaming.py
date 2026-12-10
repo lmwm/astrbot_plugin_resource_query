@@ -16,10 +16,14 @@ class StreamWriter:
     def __init__(self) -> None:
         self._queue: asyncio.Queue[str | None] = asyncio.Queue()
         self._closed = False
+        self._last_text = ""
 
     async def write(self, text: str) -> None:
-        if text and not self._closed:
-            await self._queue.put(text)
+        # 空分片与连续重复分片不写入，避免流式消息出现重复行
+        if not text or self._closed or text == self._last_text:
+            return
+        self._last_text = text
+        await self._queue.put(text)
 
     async def close(self) -> None:
         if not self._closed:

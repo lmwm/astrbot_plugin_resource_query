@@ -80,6 +80,47 @@ _REMOVED_CONFIG_KEYS = (
     "message_missing_deps",
 )
 
+
+class _ProgressReporter:
+    # 把下载进度按章节与 25% 阈值节流后写入流，避免逐页刷屏
+    _STEPS = (0, 25, 50, 75, 100)
+
+    def __init__(self, writer, album_id: int) -> None:
+        self._writer = writer
+        self._album_id = album_id
+        self._chapter = 0
+        self._step = -1
+        self._pages = -1
+
+    async def report(self, progress: DownloadProgress) -> None:
+        chapter = progress.chapter_index or 1
+        chapters = max(progress.chapters_total or 1, chapter)
+        total = progress.chapter_pages_total
+        if total > 0:
+            done = min(progress.chapter_pages_done, total)
+            percent = done * 100 // total
+            step = min(100, percent // 25 * 25)
+            if chapter == self._chapter and step <= self._step:
+                return
+            self._chapter = chapter
+            self._step = step
+            await self._writer.write(
+                f"下载中：JM{self._album_id} 第 {chapter}/{chapters} 章 · "
+                f"页 {done:03d}/{total:03d}（{percent}%）\n"
+            )
+            return
+
+        done = progress.chapter_pages_done
+        if chapter == self._chapter and done <= self._pages:
+            return
+        self._chapter = chapter
+        self._pages = done
+        await self._writer.write(
+            f"下载中：JM{self._album_id} 第 {chapter}/{chapters} 章 · "
+            f"已下载 {done} 页\n"
+        )
+
+
 class JMModule(ModuleBase):
     # JMComic 漫画下载模块
 
@@ -442,7 +483,7 @@ class JMModule(ModuleBase):
         try:
             await writer.write(f"正在查询 JM{album_id}…\n")
             async for text in self._run_flow_text(
-                album_id, force, confirmed, variables, task
+                album_id, force, confirmed, variables, task, writer
             ):
                 await writer.write(text)
         except JMError as e:
@@ -466,6 +507,7 @@ class JMModule(ModuleBase):
         confirmed: bool,
         variables: dict,
         task: dict,
+        writer,
     ):
         # 1 查询漫画信息：失败直接报错，不进入下载
         try:
@@ -502,11 +544,14 @@ class JMModule(ModuleBase):
             yield f"\n该漫画共 {info.chapter_count} 章，确认下载请回复：{command}\n"
             return
 
-        # 5 下载；进度只写任务表，供 /jm LS 查询
+        # 5 下载；进度同时写入任务表与流式消息
+        reporter = _ProgressReporter(writer, album_id)
+
         async def record(progress: DownloadProgress) -> None:
             task["progress"] = progress
             if task.get("cancelled"):
                 raise RuntimeError("下载已取消")
+            await reporter.report(progress)
 
         page_text = f"{info.page_count:03d}" if info.page_count > 0 else "未知"
         yield f"\n开始下载 JM{album_id}（{info.chapter_count} 章 / {page_text} 页）…\n"
