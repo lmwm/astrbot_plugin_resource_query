@@ -14,7 +14,11 @@ import time
 from pathlib import Path
 from typing import ClassVar
 
-from astrbot.api.util import get_astrbot_data_path
+try:
+    from astrbot.api.util import get_astrbot_data_path
+except ImportError:
+    # AstrBot < 4.30 的兼容路径
+    from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from ...common.module_log import log_separator, module_logger
 from ...core import dependencies

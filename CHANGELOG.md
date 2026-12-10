@@ -1,3 +1,10 @@
+## v6.62.4 (2026-12-10)
+
+### 兼容性
+
+- `get_astrbot_data_path` 在 AstrBot 4.30+ 使用 `astrbot.api.util`，旧版本回退到 `astrbot.core.utils.astrbot_path`，保持 4.30 前后都可加载。
+- `compileall` 通过；`ruff check .` 15 条存量无新增。
+
 ## v6.62.3 (2026-12-10)
 
 ### 兼容性

@@ -8,7 +8,11 @@ import json
 import re
 from pathlib import Path
 
-from astrbot.api.util import get_astrbot_data_path
+try:
+    from astrbot.api.util import get_astrbot_data_path
+except ImportError:
+    # AstrBot < 4.30 的兼容路径
+    from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 # 模板占位符：{变量名}
 _TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
