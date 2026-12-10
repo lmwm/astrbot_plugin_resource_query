@@ -1,3 +1,15 @@
+## v6.61.7 (2026-12-10)
+
+### 变更
+
+- **QQ 官方私聊改用 replace 流式协议**：直接调用官方 `/v2/users/{openid}/stream_messages`，用 `input_mode=replace` 提交完整正文；JM 的进度行会在原消息内替换为下一档（如 `页 001/026` → `页 002/026`），不再追加进度条或新行。
+- 其它平台沿用原有逻辑：支持流式的平台使用 AstrBot 流式结果，不支持时收集为一条普通消息。
+
+### 验证
+
+- `compileall` 通过；`ruff check .` 15 条存量无新增。
+- `.tmp/test_qq_stream.py` 通过：replace 模式的分片 payload 均携带递增 index、首片后带 stream_msg_id，进度行在同一前缀下被替换。
+
 ## v6.61.6 (2026-12-10)
 
 ### 变更

@@ -90,12 +90,6 @@ class _ProgressReporter:
         self._step = -1
         self._pages = -1
 
-    @staticmethod
-    def _bar(percent: int, width: int = 10) -> str:
-        # 用 Unicode 方块显示 10 格进度条，避免额外依赖
-        filled = max(0, min(width, percent * width // 100))
-        return "█" * filled + "░" * (width - filled)
-
     async def report(self, progress: DownloadProgress) -> None:
         chapter = progress.chapter_index or 1
         chapters = max(progress.chapters_total or 1, chapter)
@@ -110,10 +104,9 @@ class _ProgressReporter:
             self._chapter = chapter
             self._step = step
             prefix = "\n" if first_line else ""
-            await self._writer.write(
+            await self._writer.progress(
                 f"{prefix}下载中：第 {chapter:03d}/{chapters:03d} 章 · "
-                f"页 {done:03d}/{total:03d}（{percent:03d}%） "
-                f"{self._bar(percent)}\n"
+                f"页 {done:03d}/{total:03d}（{percent:03d}%）\n"
             )
             return
 
@@ -124,7 +117,7 @@ class _ProgressReporter:
         self._chapter = chapter
         self._pages = done
         prefix = "\n" if first_line else ""
-        await self._writer.write(
+        await self._writer.progress(
             f"{prefix}下载中：第 {chapter:03d}/{chapters:03d} 章 · 已下载 {done} 页\n"
         )
 
