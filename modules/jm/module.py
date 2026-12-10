@@ -39,7 +39,7 @@ _USAGE_SHORT = "用法：/jm [-F] [-y] <漫画ID[/漫画ID…]>；/jm LS；/jm -
 _USAGE_TEXT = (
     f"{_USAGE_SHORT}\n"
     "例如：/jm 123456、/jm 123456/789012、/jm -F 123456、/jm -y 123456、/jm LS、/jm -c 123456\n"
-    "多个 ID 用 / 分隔，或直接用空格分隔；会各自建立下载任务并按并发上限排队\n"
+    "多个 ID 用 / 分隔，或直接用空格分隔；按输入顺序依次下载，不并发\n"
     "-F（不区分大小写）表示忽略已下载内容，全部重新下载\n"
     "-y（或 yes，不区分大小写）确认下载超过 10 章的漫画\n"
     "-c（或 cancel/stop）清除指定任务；不带 ID 时清除全部，当前图片完成后停止\n"
@@ -435,31 +435,65 @@ class JMModule(ModuleBase):
     async def _stream_downloads(
         self, album_ids: list[int], force: bool, confirmed: bool, writer
     ) -> None:
-        # 多个 ID 按发送顺序排队，一次只下载一个，避免并发任务
-        for index, album_id in enumerate(album_ids):
-            if index:
-                await writer.write("\n")
-            await self._stream_download(album_id, force, confirmed, writer)
+        # 多个 ID 按发送顺序排队；先为全部 ID 建立任务，便于 /jm LS 与 -c 取消排队项
+        queued: list[tuple[int, dict]] = []
+        for album_id in album_ids:
+            task = {
+                "id": album_id,
+                "title": "未知",
+                "force": force,
+                "status": "排队中",
+                "progress": None,
+                "started": time.monotonic(),
+            }
+            self._tasks.append(task)
+            queued.append((album_id, task))
+
+        try:
+            for index, (album_id, task) in enumerate(queued):
+                if index:
+                    await writer.write("\n")
+                await self._stream_download(album_id, force, confirmed, writer, task)
+        finally:
+            await self._cleanup_queued_tasks(queued)
+
+    async def _cleanup_queued_tasks(self, queued: list[tuple[int, dict]]) -> None:
+        # 流被取消时，尚未开始的任务也要从列表移除，避免 /jm LS 留下幽灵任务
+        for _, task in queued:
+            try:
+                self._tasks.remove(task)
+            except ValueError:
+                pass
 
     async def _stream_download(
-        self, album_id: int, force: bool, confirmed: bool, writer
+        self,
+        album_id: int,
+        force: bool,
+        confirmed: bool,
+        writer,
+        task: dict | None = None,
     ) -> None:
         # 一次下载的完整流程；所有过程文本写入同一条流
         label = "强制重下" if force else "按需下载"
         log_separator(logger, f"JM 下载开始：ID {album_id}（{label}）")
 
         variables = {"id": str(album_id), "title": "未知"}
-        task = {
-            "id": album_id,
-            "title": "未知",
-            "force": force,
-            "status": "准备中",
-            "progress": None,
-            "started": time.monotonic(),
-        }
-        self._tasks.append(task)
+        if task is None:
+            task = {
+                "id": album_id,
+                "title": "未知",
+                "force": force,
+                "status": "准备中",
+                "progress": None,
+                "started": time.monotonic(),
+            }
+            self._tasks.append(task)
 
         try:
+            if task.get("cancelled"):
+                task["status"] = "已取消"
+                await writer.write(f"\n已取消下载：JM{album_id}\n")
+                return
             await writer.write(f"正在查询 JM{album_id}…\n")
             async for text in self._run_flow_text(
                 album_id, force, confirmed, variables, task, writer
