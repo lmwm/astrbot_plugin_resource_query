@@ -1,13 +1,13 @@
 # 插件级依赖检测与补装
 #
 # 各模块用 required_packages 声明依赖（导入名 → 安装名），插件初始化时统一检查；
-# 缺任何一个、或 requirements.txt 里用 `==` 锁定的版本与已装版本不一致，就按插件根
-# requirements.txt 调用 AstrBot 自带的 pip_installer 补装一次。
+# 缺任何一个、或 requirements.txt 里的版本约束（`==` 精确版本 / `>=` 最低版本）
+# 不满足，就按插件根 requirements.txt 调用 AstrBot 自带的 pip_installer 补装一次。
 #
 # 为什么要自己做：AstrBot 只在安装插件、它自己的插件更新、失败插件恢复、
 # 插件导入抛 ModuleNotFoundError 时装依赖；普通重载与插件自更新都不触发。
 # 为什么要查版本：pip 的 `--upgrade-strategy only-if-needed` 不会升级已满足
-# 下限约束的包，`jmcomic>=2.7.0` 这类写法会一直停在首次安装的旧版本。
+# 下限约束的包，`jmcomic>=2.7.14` 这类写法会一直停在首次安装的旧版本。
 # 探测会真实导入一次，能发现缺传递依赖或装坏的包；结果按进程缓存。
 
 from __future__ import annotations
@@ -22,8 +22,8 @@ from ..common.module_log import module_logger
 
 logger = module_logger("core")
 
-# requirements.txt 里的精确锁定行，例如 `jmcomic==2.7.10`
-_PIN_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*==\s*([^;,\s#]+)")
+# requirements.txt 里的版本约束行，例如 `jmcomic==2.7.14`、`jmcomic>=2.7.14`
+_SPEC_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*(==|>=)\s*([^;,\s#]+)")
 
 # 探测结果缓存：装好后需要 clear_cache() 才会重新探测
 _PROBE_CACHE: dict[str, bool] = {}
@@ -69,26 +69,37 @@ def clear_cache() -> None:
     _PROBE_CACHE.clear()
 
 
-def pinned_versions(requirements_path: str) -> dict[str, str]:
-    # 读取 requirements.txt 里的 `==` 锁定项；返回 安装名（小写）→ 版本
+def version_constraints(requirements_path: str) -> dict[str, tuple[str, str]]:
+    # 读取 requirements.txt 的 `==` / `>=` 约束；返回 安装名（小写）→（运算符, 版本）
     try:
         text = Path(requirements_path).read_text(encoding="utf-8")
     except OSError:
         return {}
 
-    pins: dict[str, str] = {}
+    constraints: dict[str, tuple[str, str]] = {}
     for line in text.splitlines():
         line = line.split("#", 1)[0].strip()
-        match = _PIN_RE.match(line)
+        match = _SPEC_RE.match(line)
         if match:
-            pins[match.group(1).lower()] = match.group(2)
-    return pins
+            constraints[match.group(1).lower()] = (match.group(2), match.group(3))
+    return constraints
 
 
 def _version_key(version: str) -> tuple[int, ...]:
     # 只按数字段比较；2.7.10 > 2.7.5，非数字段记 0
     parts = re.split(r"[.\-+]", str(version))
     return tuple(int(part) if part.isdigit() else 0 for part in parts)
+
+
+def _satisfies(actual: str, operator: str, required: str) -> bool:
+    # 已装版本是否满足 requirements 的版本约束
+    actual_key = _version_key(actual)
+    required_key = _version_key(required)
+    if operator == "==":
+        return actual_key == required_key
+    if operator == ">=":
+        return actual_key >= required_key
+    return False
 
 
 def _installed_version(distribution: str) -> str | None:
@@ -109,20 +120,22 @@ def _installed_version(distribution: str) -> str | None:
     return max(versions, key=_version_key)
 
 
-def version_conflicts(pins: dict[str, str]) -> list[tuple[str, str, str]]:
-    # 已装版本与锁定版本不一致（含未安装）；返回（安装名, 需要版本, 实际版本）
+def version_conflicts(
+    constraints: dict[str, tuple[str, str]]
+) -> list[tuple[str, str, str]]:
+    # 已装版本不满足约束（含未安装）；返回（安装名, 需要的版本约束, 实际版本）
     conflicts: list[tuple[str, str, str]] = []
-    for name, pinned in pins.items():
+    for name, (operator, required) in constraints.items():
         actual = _installed_version(name)
-        if actual != pinned:
-            conflicts.append((name, pinned, actual or "未安装"))
+        if actual is None or not _satisfies(actual, operator, required):
+            conflicts.append((name, f"{operator}{required}", actual or "未安装"))
     return conflicts
 
 
 def _describe_conflicts(conflicts: list[tuple[str, str, str]]) -> list[str]:
     return [
-        f"{name} 需要 {pinned}，当前 {actual}"
-        for name, pinned, actual in conflicts
+        f"{name} 需要 {required}，当前 {actual}"
+        for name, required, actual in conflicts
     ]
 
 
@@ -143,13 +156,13 @@ async def ensure(
     required: dict[str, str], requirements_path: str
 ) -> tuple[list[str], bool, str]:
     # 缺依赖或版本不符时补装一次；返回（需处理的项, 是否齐全, 剩余缺失或失败原因）
-    pins = pinned_versions(requirements_path)
+    constraints = version_constraints(requirements_path)
     missing_names = missing(required)
     missing_set = {name.lower() for name in missing_names}
 
     # 已缺失的包装不上时会在 missing 里体现，这里不重复报版本
     conflicts = [
-        item for item in version_conflicts(pins) if item[0] not in missing_set
+        item for item in version_conflicts(constraints) if item[0] not in missing_set
     ]
     if not missing_names and not conflicts:
         return [], True, ""
@@ -165,7 +178,7 @@ async def ensure(
     remaining_set = {name.lower() for name in remaining_missing}
     remaining_conflicts = [
         item
-        for item in version_conflicts(pins)
+        for item in version_conflicts(constraints)
         if item[0] not in remaining_set
     ]
     if remaining_missing or remaining_conflicts:

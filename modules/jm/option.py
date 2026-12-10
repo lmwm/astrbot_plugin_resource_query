@@ -206,8 +206,8 @@ def _dir_rule_instance(jmcomic, rule: str, image_dir: Path, normalize_zh):
 
 def load_option(path: Path, image_dir: Path, rule: str | None = None, force: bool = False):
     # 读取 option 文件；每本漫画的目录在运行时替换，不写回文件
-    # 用 construct(dict) 而不是 from_file：后者按后缀只认 .yml/.json/.pickle，
-    # 不接受 .yaml（会抛 AssertionError: unknown mode）
+    # 统一用 construct(dict)：2.7.11 的 from_file 不接受 .yaml（会抛 AssertionError），
+    # 2.7.14 虽已支持，但显式传字典更稳定，也便于补 filepath
     import jmcomic
 
     data = _read(path)

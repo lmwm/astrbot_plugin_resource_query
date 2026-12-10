@@ -1,3 +1,20 @@
+## v6.59.0 (2026-12-10)
+
+### 变更
+
+- **jmcomic 升级到 2.7.14**：`requirements.txt` 由 `jmcomic==2.7.11` 改为 `jmcomic>=2.7.14`，参考仓库 `References/JMComic-Crawler-Python` 同步检出 `v2.7.14`。2.7.12–2.7.14 的域名重试、章节完整性校验与工作目录不可写修复由库内部生效，本插件使用的 `download_album_async` / `JmAsyncDownloader` / `manifest` 接口不变。
+- **依赖版本检查支持最低版本约束**：`core/dependencies.py` 由只识别 `==` 扩展为同时识别 `==` 与 `>=`；已装版本低于下限时按 `requirements.txt` 补装，日志会显示「需要 >=2.7.14，当前 2.7.11」。
+- 文档同步：README、QUICKSTART、`Guides/` 系列把 jmcomic 版本基准更新为 2.7.14。
+
+### 验证
+
+- `compileall` 通过；`ruff check .` 15 条存量无新增。
+- `.tmp/test_dependencies.py` 14/14：`>=` 版本判定、requirements 解析与冲突描述通过。
+- `.tmp/test_option_214.py` 通过：运行环境 jmcomic 2.7.14 下 `JmAsyncDownloader`、`download_album_async` 存在，`load_option` 构造成功（`base_dir` 正确、`log=false`、图片并发 20）。
+- `.tmp/test_jm_214_download.py` 通过：jmcomic 2.7.14 真实下载 `JM 1200169` 共 26 张，`manifest` 图片顺序正常。
+- 运行环境 `jmcomic` 已升至 2.7.14（删除旧 `jmcomic-2.7.11.dist-info`，`curl_cffi` 0.16.3 正常）。
+- 实机 `query update` 部署与真实下载验证待执行。
+
 ## v6.58.1 (2026-11-11)
 
 ### 变更
