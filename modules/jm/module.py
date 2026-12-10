@@ -1,6 +1,6 @@
 # JMComic 漫画下载模块
 #
-# 只负责指令语义与消息编排：解析参数、控制发送顺序、按模块配置里的模板渲染消息。
+# 只负责指令语义与消息编排：解析参数、查询、下载，并把整个流程拼成一条流式消息。
 # 目录、缓存、下载由 JMService 负责；服务只产出数据，不拼用户文案。
 #
 # 流程：收到指令 → 查询信息 → 发送信息 → 已下载则跳过 → 下载 → 完成。
@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import shutil
 import time
 from pathlib import Path
@@ -19,17 +18,16 @@ from typing import ClassVar
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from ...common.module_log import log_separator, module_logger
-from ...common.utils import parse_int, render_template
+from ...common.utils import parse_int
 from ...core import dependencies
 from ...core.module import ModuleBase
+from ...core.streaming import deliver_text_stream
 from .config import (
     CONFIG_FIELDS,
     CONFIG_GROUPS,
     DEFAULT_DOWNLOAD_DIR_TEMPLATE,
     OPTION_FIELDS,
     PLUGIN_NAME_TOKEN,
-    VAR_SAMPLES,
-    VARIABLES,
 )
 from .models import AlbumInfo, DownloadProgress, JMError
 from .service import JMService
@@ -52,14 +50,8 @@ _USAGE_TEXT = (
 )
 _INVALID_ID_TEXT = f"无效的漫画 ID\n{_USAGE_SHORT}"
 
-# 相邻两条消息之间的固定间隔，避免一次请求的消息扎堆
-_MESSAGE_INTERVAL = 1.0
-
 # 章节数超过该值时先要求二次确认
 _CONFIRM_CHAPTER_THRESHOLD = 10
-
-# 多任务队列的「worker 结束」哨兵
-_WORKER_DONE = object()
 
 # 已删除的配置项；旧 config.json 里可能还留着，加载时清掉
 _REMOVED_CONFIG_KEYS = (
@@ -80,30 +72,13 @@ _REMOVED_CONFIG_KEYS = (
     "message_too_large",
     "message_send_failed",
     "message_no_pdf",
+    "message_info",
+    "message_confirm",
+    "message_cancelled",
+    "message_received",
+    "message_error",
+    "message_missing_deps",
 )
-
-# 6.29.0–6.31.1 的完整漫画信息默认模板；6.32.0 起自动迁移为简短格式
-_LEGACY_FULL_INFO_TEMPLATE = (
-    "📖 {title}\n"
-    "🆔 JM{id}\n"
-    "🔗 {url}\n"
-    "✍️ 作者：{authors}\n"
-    "📅 发布：{pub_date} · 更新：{update_date}\n"
-    "📄 页数：{pages} · 章节：{chapters}\n"
-    "👀 观看：{views} · ❤️ 点赞：{likes} · 💬 评论：{comments}\n"
-    "🏷️ 标签：{tags}\n"
-    "🎭 人物：{actors}\n"
-    "📚 作品：{works}\n"
-    "📝 简介：{description}\n"
-    "📑 章节：\n"
-    "{chapter_list}"
-)
-
-# 6.32.0 的三行简短模板；6.33.0 起迁移为分章页数格式
-_LEGACY_SHORT_INFO_TEMPLATE = (
-    "📖 {title}\n🆔 JM{id}\n📄 {pages} 页 · {chapters} 章"
-)
-
 
 class JMModule(ModuleBase):
     # JMComic 漫画下载模块
@@ -112,8 +87,6 @@ class JMModule(ModuleBase):
 
     config_fields = CONFIG_FIELDS
     config_groups = CONFIG_GROUPS
-    variable_defaults = VARIABLES
-    var_samples = VAR_SAMPLES
 
     #  运行依赖（插件初始化时统一检查与补装）
     required_packages: ClassVar[dict[str, str]] = {
@@ -237,8 +210,6 @@ class JMModule(ModuleBase):
         self._cleanup_placeholder_dir()
         self._service.ensure_option_file()
         self._migrate_download_params()
-        self._migrate_info_template()
-        self._migrate_info_variables()
         self._service.bind_config(self.load_module_config())
         missing = dependencies.missing(self.required_packages)
         if missing:
@@ -316,58 +287,6 @@ class JMModule(ModuleBase):
             self._config_store.remove_values(removed)
             logger.info(f"已清理过期的 JM 配置项：{'、'.join(removed)}")
 
-    def _migrate_info_template(self) -> None:
-        # 旧默认模板自动换成当前格式；用户自定义模板不改
-        saved = self._config_store.user_values().get("message_info")
-        if not isinstance(saved, str):
-            return
-        legacy_templates = (
-            _LEGACY_FULL_INFO_TEMPLATE,
-            _LEGACY_SHORT_INFO_TEMPLATE,
-        )
-        if saved.strip() not in {item.strip() for item in legacy_templates}:
-            return
-        self._config_store.save_values(
-            {"message_info": CONFIG_FIELDS["message_info"]["default"]}
-        )
-        logger.info("已将旧的漫画信息模板迁移为逐章变量格式")
-
-    def _migrate_info_variables(self) -> None:
-        # 6.42.0 删除旧模板变量：把用户模板里的旧变量换成当前可用的
-        saved = self._config_store.user_values().get("message_info")
-        if not isinstance(saved, str):
-            return
-
-        replacements = (
-            ("{chapter_pages}", "{chapter}"),
-            ("{chapter_list}", "{chapter}"),
-            ("{chapter_1}", "{chapter}"),
-            ("{chapter_2}", ""),
-            ("{chapter_3}", ""),
-            ("{chapter_4}", ""),
-            ("{chapter_5}", ""),
-            ("{authors}", "{author}"),
-            ("{pages}", ""),
-            ("{cover}", ""),
-            # 半角连续空格会被聊天客户端折叠；统一换成全角空格（宽度等于一个汉字）
-            ("ID   JM{id}", "ID　JM{id}"),
-            ("ID  JM{id}", "ID　JM{id}"),
-            ("ID JM{id}", "ID　JM{id}"),
-            ("I D JM{id}", "ID　JM{id}"),
-            # 汇总行缩进到章节内容下方（全角空格）
-            ("\n     {chapter_summary}", "\n　　{chapter_summary}"),
-            ("\n    {chapter_summary}", "\n　　{chapter_summary}"),
-            ("\n{chapter_summary}", "\n　　{chapter_summary}"),
-        )
-        updated = saved
-        for old, new in replacements:
-            updated = updated.replace(old, new)
-        if updated == saved:
-            return
-
-        self._config_store.save_values({"message_info": updated})
-        logger.info("已更新漫画信息模板的旧变量、ID 与汇总行格式")
-
     #  指令
 
     def get_commands(self) -> list[dict]:
@@ -421,24 +340,15 @@ class JMModule(ModuleBase):
                 f"{'、'.join(missing)}"
                 f"（模块 {'、'.join(dependencies.missing_modules(self.required_packages))}）"
             )
-            yield event.plain_result(
-                self._render_message(
-                    "message_missing_deps", {"deps": "、".join(missing)}
-                )
-            )
+            yield event.plain_result(f"缺少运行依赖：{'、'.join(missing)}")
             return
 
         await self._service.ensure_ready()
 
-        # 逐条发送，条与条之间留 1 秒，避免消息扎堆
-        sent = False
-        async for r in self._dispatch_downloads(
-            album_ids, event, force, confirmed
-        ):
-            if sent:
-                await asyncio.sleep(_MESSAGE_INTERVAL)
-            yield r
-            sent = True
+        async def produce(writer):
+            await self._stream_downloads(album_ids, force, confirmed, writer)
+
+        yield await deliver_text_stream(event, produce)
 
     @staticmethod
     def _split_options(args: list[str]) -> tuple[list[str], bool, bool]:
@@ -482,49 +392,39 @@ class JMModule(ModuleBase):
                 album_ids.append(album_id)
         return album_ids, invalid
 
-    #  流程编排
+    #  流式流程
 
-    async def _dispatch_downloads(
-        self, album_ids: list[int], event, force: bool, confirmed: bool
-    ):
-        # 单个任务直接执行；多个任务并发启动，消息经队列汇总后由调用方逐条发送
+    async def _stream_downloads(
+        self, album_ids: list[int], force: bool, confirmed: bool, writer
+    ) -> None:
+        # 单个任务直接执行；多个任务并发写入同一条流，文本按写入顺序追加
         if len(album_ids) == 1:
-            async for result in self._download_and_send(
-                album_ids[0], event, force, confirmed
-            ):
-                yield result
+            await self._stream_download(album_ids[0], force, confirmed, writer)
             return
 
-        queue: asyncio.Queue = asyncio.Queue()
-
-        async def worker(album_id: int) -> None:
-            try:
-                async for result in self._download_and_send(
-                    album_id, event, force, confirmed
-                ):
-                    await queue.put(result)
-            finally:
-                await queue.put(_WORKER_DONE)
-
-        tasks = [asyncio.create_task(worker(album_id)) for album_id in album_ids]
+        tasks = [
+            asyncio.create_task(
+                self._stream_download(album_id, force, confirmed, writer)
+            )
+            for album_id in album_ids
+        ]
         try:
-            remaining = len(tasks)
-            while remaining:
-                item = await queue.get()
-                if item is _WORKER_DONE:
-                    remaining -= 1
-                    continue
-                yield item
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for album_id, result in zip(album_ids, results):
+                if isinstance(result, BaseException):
+                    await writer.write(
+                        f"\nJM{album_id} 处理失败：{type(result).__name__}: {result}\n"
+                    )
         finally:
             for task in tasks:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _download_and_send(
-        self, album_id: int, event, force: bool, confirmed: bool
-    ):
-        # 一次下载的完整流程；异常兜底成模板消息，并记录开始/结束分割线
+    async def _stream_download(
+        self, album_id: int, force: bool, confirmed: bool, writer
+    ) -> None:
+        # 一次下载的完整流程；所有过程文本写入同一条流
         label = "强制重下" if force else "按需下载"
         log_separator(logger, f"JM 下载开始：ID {album_id}（{label}）")
 
@@ -540,25 +440,18 @@ class JMModule(ModuleBase):
         self._tasks.append(task)
 
         try:
-            # 第一件事：告诉用户指令已收到，后续查询与判定都在此之后
-            yield event.plain_result(
-                self._render_message("message_received", variables)
-            )
-            async for result in self._run_flow(
-                album_id, event, force, confirmed, variables, task
+            await writer.write(f"正在查询 JM{album_id}…\n")
+            async for text in self._run_flow_text(
+                album_id, force, confirmed, variables, task
             ):
-                yield result
+                await writer.write(text)
         except JMError as e:
             logger.error(f"JM{album_id} 流程失败：{e}")
-            yield event.plain_result(
-                self._render_message("message_error", {**variables, "error": str(e)})
-            )
+            await writer.write(f"\n失败：{e}\n")
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"
             logger.error(f"JM{album_id} 下载过程异常：{error}")
-            yield event.plain_result(
-                self._render_message("message_error", {**variables, "error": error})
-            )
+            await writer.write(f"\n失败：{error}\n")
         finally:
             try:
                 self._tasks.remove(task)
@@ -566,10 +459,9 @@ class JMModule(ModuleBase):
                 pass
             log_separator(logger, f"JM 下载结束：ID {album_id}")
 
-    async def _run_flow(
+    async def _run_flow_text(
         self,
         album_id: int,
-        event,
         force: bool,
         confirmed: bool,
         variables: dict,
@@ -581,11 +473,7 @@ class JMModule(ModuleBase):
         except JMError as e:
             task["status"] = "查询失败"
             logger.warning(f"JM{album_id} 查询失败：{e}")
-            yield event.plain_result(
-                self._render_message(
-                    "message_error", {**variables, "error": str(e)}
-                )
-            )
+            yield f"\n失败：{e}\n"
             return
         # 章节 ID 会被 jmcomic 重定向到所属本子；后续判定、下载与目录统一用实际本子 ID
         if str(info.id).isdigit() and int(info.id) != album_id:
@@ -602,36 +490,33 @@ class JMModule(ModuleBase):
             self._info_variables(album_id, info, all_downloaded=downloaded)
         )
 
-        # 3 发送漫画信息（下载前后共用这一条）；已下载时这条就是最后一条
-        yield event.plain_result(self._render_message("message_info", variables))
+        # 3 输出漫画信息；已下载时到此结束
+        yield self._format_info(variables) + "\n"
         if downloaded:
             return
 
         # 4 超过 10 章且未带 -y：先要求确认，不下载
         if not confirmed and info.chapter_count > _CONFIRM_CHAPTER_THRESHOLD:
             task["status"] = "等待确认"
-            variables["command"] = (
-                f"/jm -F -y {album_id}" if force else f"/jm -y {album_id}"
-            )
-            yield event.plain_result(
-                self._render_message("message_confirm", variables)
-            )
+            command = f"/jm -F -y {album_id}" if force else f"/jm -y {album_id}"
+            yield f"\n该漫画共 {info.chapter_count} 章，确认下载请回复：{command}\n"
             return
 
-        # 4 下载；进度只写任务表，供 /jm LS 查询
+        # 5 下载；进度只写任务表，供 /jm LS 查询
         async def record(progress: DownloadProgress) -> None:
             task["progress"] = progress
             if task.get("cancelled"):
                 raise RuntimeError("下载已取消")
+
+        page_text = f"{info.page_count:03d}" if info.page_count > 0 else "未知"
+        yield f"\n开始下载 JM{album_id}（{info.chapter_count} 章 / {page_text} 页）…\n"
 
         config = self._service.config or self.load_module_config()
         task["status"] = "等待下载槽"
         async with self._get_semaphore(config):
             if task.get("cancelled"):
                 task["status"] = "已取消"
-                yield event.plain_result(
-                    self._render_message("message_cancelled", variables)
-                )
+                yield f"\n已取消下载：JM{album_id}\n"
                 return
             task["status"] = "下载中"
             result = await self._service.download(
@@ -645,21 +530,14 @@ class JMModule(ModuleBase):
         # 取消请求优先于库返回的错误；取消晚于完成时按完成处理
         if task.get("cancelled") and not result.success:
             task["status"] = "已取消"
-            yield event.plain_result(
-                self._render_message("message_cancelled", variables)
-            )
+            yield f"\n已取消下载：JM{album_id}\n"
             return
 
         if not result.success:
-            yield event.plain_result(
-                self._render_message(
-                    "message_error",
-                    {**variables, "error": result.error or "未知错误"},
-                )
-            )
+            yield f"\n失败：{result.error or '未知错误'}\n"
             return
 
-        # 服务侧会用实际下载数与接口详情修正信息，这里同步到模板变量
+        # 服务侧会用实际下载数与接口详情修正信息，这里同步任务标题
         if result.album_info is not None:
             variables.update(
                 self._info_variables(
@@ -667,8 +545,7 @@ class JMModule(ModuleBase):
                 )
             )
 
-        # 5 完成：复用同一条漫画信息，章节行尾变为【√】
-        yield event.plain_result(self._render_message("message_info", variables))
+        yield f"\n下载完成：JM{album_id}（{result.image_count} 张图片）\n"
 
     #  任务查询（/jm LS）
 
@@ -736,44 +613,15 @@ class JMModule(ModuleBase):
             )
         return f"{chapter} · 已下载 {progress.chapter_pages_done} 页"
 
-    #  模板与变量
+    #  消息格式
 
-    def _render_message(self, key: str, variables: dict) -> str:
-        # 从模块配置取模板渲染；{chapter} 每出现一次取下一章，写几个就显示几章
-        config = self._service.config or self.load_module_config()
-        template = str(config.get(key) or "")
-
-        slot_count = template.count("{chapter}")
-        for index in range(slot_count):
-            template = template.replace(
-                "{chapter}", f"{{chapter_{index + 1}}}", 1
-            )
-
-        render_vars = dict(variables)
-        chapter_lines = render_vars.pop("chapter", [])
-        if not isinstance(chapter_lines, (list, tuple)):
-            chapter_lines = [str(chapter_lines)] if chapter_lines else []
-        for index in range(slot_count):
-            render_vars[f"chapter_{index + 1}"] = (
-                str(chapter_lines[index]) if index < len(chapter_lines) else ""
-            )
-
-        # 超出实际章节数的槽位：整行删除，避免消息里留下空行
-        empty_slots = {
-            str(index + 1)
-            for index in range(slot_count)
-            if index >= len(chapter_lines)
-        }
-        if empty_slots:
-            kept_lines: list[str] = []
-            for line in template.split("\n"):
-                slots = re.findall(r"\{chapter_(\d+)\}", line)
-                if slots and all(slot in empty_slots for slot in slots):
-                    continue
-                kept_lines.append(line)
-            template = "\n".join(kept_lines)
-
-        return render_template(template, render_vars)
+    def _format_info(self, variables: dict) -> str:
+        # 固定格式：ID 行 + 前 3 个章节 + 汇总（不再使用消息模板）
+        chapters = variables.get("chapter") or []
+        lines = [f"ID　JM{variables.get('id', '')}"]
+        lines.extend(str(item) for item in chapters[:3])
+        lines.append(f"　　{variables.get('chapter_summary', '')}")
+        return "\n".join(lines)
 
     def _info_variables(
         self,

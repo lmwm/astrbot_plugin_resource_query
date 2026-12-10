@@ -1,8 +1,7 @@
 # JM 模块配置
 #
 # 字段顺序即 Views 的显示顺序；用户的改动保存在 plugin_data 的 config.json，
-# 这里只提供默认值与界面定义。
-# 消息模板用 {变量} 占位，每个模板可用的变量写在字段的 variables 里（Views 据此过滤标签）。
+# 这里只提供默认值与界面定义。JM 的下载过程与消息由代码按固定格式流式发送。
 
 from .option import default_option
 
@@ -28,12 +27,7 @@ def _option_default(*keys: str):
     return "" if node is None else node
 
 
-# 多行模板默认内容（单行模板直接写在字段里）
-_MISSING_DEPS_LINES = [
-    "缺少运行依赖：{deps}",
-]
-
-# 配置字段（key -> label / type / hint / group / variables / default）
+# 配置字段（key -> label / type / hint / group / default）
 CONFIG_FIELDS = {
     #  下载参数（这些字段写入 config/jm/option.yaml，不再存进 config.json）
     #  下载路径与目录规则不开放配置：固定为「数据根/plugin_data/<插件>/JMDownload」
@@ -141,72 +135,6 @@ CONFIG_FIELDS = {
         "hint": "插件同时运行的漫画下载数，属于插件调度，不写入 option.yaml",
         "default": 2,
     },
-    #  消息模板
-    "message_info": {
-        "label": "漫画信息",
-        "type": "template",
-        "group": "messages",
-        "hint": "ID 行（ID 后用全角空格）、章节（{chapter} 每出现一次输出下一章，模板里写几个就显示几章，含标题/页数/下载标记）、全角空格缩进的章节汇总；下载前后共用这一条消息",
-        "default": "ID　JM{id}\n{chapter}\n{chapter}\n{chapter}\n　　{chapter_summary}",
-        "variables": [
-            "id",
-            "chapter",
-            "chapter_summary",
-            "chapters",
-            "title",
-            "author",
-            "url",
-            "pub_date",
-            "update_date",
-            "views",
-            "likes",
-            "comments",
-            "tags",
-            "actors",
-            "works",
-            "description",
-        ],
-    },
-    "message_confirm": {
-        "label": "大章节确认",
-        "type": "template",
-        "group": "messages",
-        "hint": "章节数超过 10 章且尚未下载时发送；用户按提示回复 command 后再下载",
-        "default": "该漫画共 {chapters} 章，确认下载请回复：{command}",
-        "variables": ["id", "title", "chapters", "command"],
-    },
-    "message_cancelled": {
-        "label": "已取消下载",
-        "type": "template",
-        "group": "messages",
-        "hint": "任务被取消时发送；带漫画 ID，多任务并行时用于区分",
-        "default": "已取消下载：JM{id}",
-        "variables": ["id", "title"],
-    },
-    "message_received": {
-        "label": "收到指令",
-        "type": "template",
-        "group": "messages",
-        "hint": "收到下载指令、开始查询漫画信息前发送",
-        "default": "正在查询 JM{id}…",
-        "variables": ["id"],
-    },
-    "message_error": {
-        "label": "失败消息",
-        "type": "template",
-        "group": "messages",
-        "hint": "查询漫画信息或下载失败时",
-        "default": "失败：{error}",
-        "variables": ["id", "title", "error"],
-    },
-    "message_missing_deps": {
-        "label": "缺少运行依赖",
-        "type": "template",
-        "group": "messages",
-        "hint": "依赖补装失败时；依赖装在 AstrBot 的 site-packages",
-        "default": "\n".join(_MISSING_DEPS_LINES),
-        "variables": ["deps"],
-    },
 }
 
 # 下载参数的字段映射：表单字段 → option.yaml 的键
@@ -232,54 +160,6 @@ CONFIG_GROUPS = [
         "key": "option",
         "label": "模块设置",
     },
-    {
-        "key": "messages",
-        "label": "消息模板",
-    },
 ]
 
-# 消息模板变量（变量配置页与标签使用）
-VARIABLES = {
-    "id": "漫画 ID",
-    "chapter": "每出现一次输出下一章（写几个显示几章，含标题 / 页数 / 下载标记）",
-    "chapter_summary": "总章节数与总页数",
-    "chapters": "章节数（3 位补零）",
-    "command": "确认下载的命令",
-    "title": "标题",
-    "author": "作者",
-    "url": "作品链接",
-    "pub_date": "发布日期",
-    "update_date": "更新日期",
-    "views": "观看数",
-    "likes": "点赞数",
-    "comments": "评论数",
-    "tags": "标签",
-    "actors": "登场人物",
-    "works": "作品系列",
-    "description": "简介",
-    "error": "错误信息",
-    "deps": "缺失的依赖",
-}
-
-# 变量示例值，供模板预览使用
-VAR_SAMPLES = {
-    "id": "181251",
-    "chapter": "[√]第001章 - 010页 上",
-    "chapter_summary": "共 003 章 - 022 页",
-    "chapters": "003",
-    "command": "/jm -y 181251",
-    "title": "示例漫画",
-    "author": "示例作者",
-    "url": "https://18comic.vip/album/181251/",
-    "pub_date": "2024-01-01",
-    "update_date": "2024-02-01",
-    "views": "12000",
-    "likes": "345",
-    "comments": "12",
-    "tags": "标签A、标签B",
-    "actors": "人物A、人物B",
-    "works": "作品A",
-    "description": "示例简介",
-    "error": "网络连接超时",
-    "deps": "jmcomic、Pillow",
-}
+# 下载参数的字段映射：表单字段 → option.yaml 的键

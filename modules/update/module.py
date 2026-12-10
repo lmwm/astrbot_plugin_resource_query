@@ -1,8 +1,8 @@
 # 插件更新模块
 #
 # 两种触发方式：
-#   - 聊天 `/query update`：总是强制更新（不比较版本号），先发检查中、再发检测结果与结果
-#   - 自动：AstrBot cron 回调，只比较版本号，有新版本才更新，不发送消息只写日志
+#   - 聊天 `/query update`：总是强制更新（不比较版本号），整个过程写入一条流式消息
+#   - 自动：AstrBot cron 回调，只比较版本号，有新版本才更新，结果写日志并通知会话
 #
 # 当前版本读插件目录的 metadata.yaml；不保存、也不读取提交号状态。
 # 日志：plugin_data/<插件>/logs/update.log（追加，每行带时间戳，运行间有分割线）。
@@ -14,13 +14,22 @@ import asyncio
 from astrbot.api.event import MessageChain
 
 from ...common.module_log import log_separator, module_logger
-from ...common.utils import parse_int, render_template
+from ...common.utils import parse_int
 from ...core.module import ModuleBase
-from .config import CONFIG_FIELDS, CONFIG_GROUPS, VAR_SAMPLES, VARIABLES
+from ...core.streaming import deliver_text_stream
+from .config import CONFIG_FIELDS, CONFIG_GROUPS
 from .schedule import UpdateSchedule
 from .updater import check_update, do_update, get_current_version, reload_plugin
 
 logger = module_logger("update")
+
+# 6.60.0 起不再使用消息模板；旧 config.json 里的模板键在加载时清理
+_REMOVED_CONFIG_KEYS = (
+    "message_checking",
+    "message_found",
+    "message_done",
+    "message_error",
+)
 
 
 class UpdateModule(ModuleBase):
@@ -30,8 +39,6 @@ class UpdateModule(ModuleBase):
 
     config_fields = CONFIG_FIELDS
     config_groups = CONFIG_GROUPS
-    variable_defaults = VARIABLES
-    var_samples = VAR_SAMPLES
 
     def __init__(self, plugin_dir, plugin_name: str) -> None:
         super().__init__(plugin_dir, plugin_name)
@@ -61,9 +68,9 @@ class UpdateModule(ModuleBase):
     #  生命周期
 
     async def on_load(self) -> None:
-        # 插件加载完成后迁移旧模板变量并注册定时更新
+        # 插件加载完成后清理旧模板配置并注册定时更新
         await super().on_load()
-        self._migrate_template_variables()
+        self._cleanup_removed_config()
         self._schedule = UpdateSchedule(
             self._context, self._plugin_name, self._run_scheduled
         )
@@ -72,6 +79,16 @@ class UpdateModule(ModuleBase):
     async def on_unload(self) -> None:
         if self._schedule is not None:
             await self._schedule.clear()
+
+    def _cleanup_removed_config(self) -> None:
+        removed = [
+            key
+            for key in _REMOVED_CONFIG_KEYS
+            if key in self._config_store.user_keys()
+        ]
+        if removed:
+            self._config_store.remove_values(removed)
+            logger.info(f"已清理过期的 update 配置项：{'、'.join(removed)}")
 
     async def _sync_schedule(self) -> None:
         if self._schedule is None:
@@ -83,55 +100,31 @@ class UpdateModule(ModuleBase):
             cron_expression=str(config.get("schedule_cron") or "").strip(),
         )
 
-    #  指令
-
-    def _migrate_template_variables(self) -> None:
-        # 旧变量 {sha}/{sha7} 改名为 {latest_sha}/{latest_sha7}，迁移用户已保存的模板
-        config = self.load_module_config()
-        changed = False
-
-        for field in self.get_config_fields():
-            if field.get("type") != "template":
-                continue
-            key = field["key"]
-            text = str(config.get(key) or "")
-            migrated = text.replace("{sha7}", "{latest_sha7}").replace(
-                "{sha}", "{latest_sha}"
-            )
-            if migrated != text:
-                config[key] = migrated
-                changed = True
-
-        if changed and self.save_module_config(config):
-            logger.info("已将模板变量 {sha}/{sha7} 迁移为 {latest_sha}/{latest_sha7}")
-
     def get_commands(self) -> list[dict]:
         return [{"name": "query update", "desc": "检查并更新插件（总是重装）"}]
 
     async def handle_command(self, command: str, args: list[str], event):
-        # 聊天触发：总是强制更新，不比较版本号
+        # 聊天触发：总是强制更新，不比较版本号；整个过程写进一条流式消息
         if command != "update":
             return
 
         self._last_session = str(event.unified_msg_origin or "")
 
-        async def notify(text: str) -> None:
-            await event.send(MessageChain().message(text))
+        async def produce(writer):
+            await self._execute("chat", force=True, emit=writer.write)
 
-        outcome = await self._execute("chat", force=True, notify=notify)
-        if outcome["message"]:
-            yield event.plain_result(outcome["message"])
+        yield await deliver_text_stream(event, produce)
 
     #  执行体
 
     async def _run_scheduled(self) -> None:
-        # 定时触发：只按版本号判断，不通知聊天，结果只写日志
+        # 定时触发：只按版本号判断，结果写入日志并通知配置的会话
         try:
             await self._execute("schedule", force=False)
         except Exception as e:  # noqa: BLE001
             logger.error(f"定时更新任务异常：{type(e).__name__}: {e}")
 
-    async def _execute(self, trigger: str, force: bool, notify=None) -> dict:
+    async def _execute(self, trigger: str, force: bool, emit=None) -> dict:
         # 同一把锁避免定时任务与手动更新并发重装
         async with self._lock:
             config = self.load_module_config()
@@ -141,9 +134,6 @@ class UpdateModule(ModuleBase):
                 parse_int(self._config_store.default_values().get("max_retries"), 0),
             )
             current = get_current_version()
-
-            # 模板变量按阶段赋值；未赋值的占位符在渲染时原样保留
-            variables: dict[str, str] = {}
 
             trigger_name = "聊天指令" if trigger == "chat" else "定时任务"
             result_names = {
@@ -161,52 +151,38 @@ class UpdateModule(ModuleBase):
                     detail += f"，原因：{error}"
                 log_separator(logger, detail)
 
+            async def say(text: str) -> None:
+                # 只有聊天触发且平台有流式/普通消息出口时才输出
+                if emit is not None and text:
+                    await emit(text)
+
             log_separator(logger, f"{trigger_name}开始：当前版本 v{current}")
-
-            async def say(key: str) -> None:
-                # 过程提示：聊天触发时直接发送；定时触发不通知
-                if notify is None:
-                    return
-                text = render_template(config.get(key), variables)
-                if text:
-                    await notify(text)
-
-            def result_message(key: str) -> str:
-                # 结果消息只在聊天触发时生成；定时触发不发送
-                if notify is None:
-                    return ""
-                return render_template(config.get(key), variables)
 
             try:
                 # 先回应指令，再开始联网检查
-                variables["current"] = current
-                await say("message_checking")
+                await say(f"正在检查更新...\n  当前版本: v{current}\n")
 
                 check = await check_update(proxy, retries, force=force)
                 if check.get("error"):
                     error = str(check["error"])
-                    variables["error"] = error
                     logger.error(f"检查更新失败：{error}")
+                    error_text = f"更新失败:\n  {error}\n"
+                    await say(error_text)
                     end("error", error)
-                    return {
-                        "ok": False,
-                        "message": result_message("message_error"),
-                    }
+                    return {"ok": False, "message": error_text}
 
                 latest = str(check.get("latest") or "")
                 remote_commit = str(check.get("remote_commit") or "")
                 has_update = bool(check.get("has_update"))
-                variables["latest"] = latest
-                variables["latest_sha"] = remote_commit
-                variables["latest_sha7"] = remote_commit[:7]
                 logger.info(
                     f"检查完成：本地 v{current} → 远端 v{latest or '未知'}，"
                     f"远端提交 {remote_commit[:7] or '未知'}，"
                     f"需要更新：{'是' if has_update else '否'}"
                 )
-
-                # 检测结果：当前版本与远端版本对比
-                await say("message_found")
+                await say(
+                    f"版本: v{current} → v{latest or '未知'}\n"
+                    f"commit: {remote_commit[:7] or '未知'}\n"
+                )
 
                 if not force and not has_update:
                     logger.info("版本号未变化，跳过更新")
@@ -215,25 +191,20 @@ class UpdateModule(ModuleBase):
 
                 result = await do_update(proxy, retries, sha=remote_commit)
                 sha = str(result.get("sha") or "")
-                variables["latest_sha"] = sha
-                variables["latest_sha7"] = sha[:7]
                 logger.info(
                     f"源码归档已替换：提交 {sha[:7] or '未知'}，结果 {'成功' if result.get('ok') else '失败'}"
                 )
 
                 if not result.get("ok"):
                     error = str(result.get("error") or "")
-                    variables["error"] = error
                     logger.error(f"更新插件文件失败：{error}")
+                    error_text = f"更新失败:\n  {error}\n"
+                    await say(error_text)
                     end("error", error)
-                    return {
-                        "ok": False,
-                        "message": result_message("message_error"),
-                    }
+                    return {"ok": False, "message": error_text}
 
-                # 文件已替换：重读插件目录版本，{current} 表示本地更新后的版本
+                # 文件已替换：重读插件目录版本，current 表示本地更新后的版本
                 current = get_current_version()
-                variables["current"] = current
                 logger.info(f"本地版本已更新为 v{current}")
 
                 # 重载会卸载当前插件，先记录再发起
@@ -242,32 +213,34 @@ class UpdateModule(ModuleBase):
                 reload = await reload_plugin(self._context)
                 if not reload.get("ok"):
                     error = str(reload.get("error") or "")
-                    variables["error"] = error
                     logger.error(f"插件重载失败：{error}")
+                    error_text = f"更新失败:\n  {error}\n"
+                    await say(error_text)
                     end("reload_failed", error)
-                    return {
-                        "ok": False,
-                        "message": result_message("message_error"),
-                    }
+                    return {"ok": False, "message": error_text}
 
                 logger.info("插件重载成功")
                 end("ok")
 
-                done_text = render_template(config.get("message_done"), variables)
+                done_text = (
+                    f"更新完成...\n"
+                    f"  当前版本 v{current}\n"
+                    f"  commit: {sha[:7] or '未知'}\n"
+                )
+                await say(done_text)
                 if trigger == "schedule":
                     await self._send_scheduled_message(config, done_text)
                 return {
                     "ok": True,
-                    "message": done_text if notify is not None else "",
+                    "message": done_text if emit is None else "",
                 }
             except Exception as e:  # noqa: BLE001
-                variables["error"] = f"{type(e).__name__}: {e}"
-                logger.error(f"更新过程出现异常：{variables['error']}")
-                end("exception", variables["error"])
-                return {
-                    "ok": False,
-                    "message": result_message("message_error"),
-                }
+                error = f"{type(e).__name__}: {e}"
+                logger.error(f"更新过程出现异常：{error}")
+                error_text = f"更新失败:\n  {error}\n"
+                await say(error_text)
+                end("exception", error)
+                return {"ok": False, "message": error_text}
 
     async def _send_scheduled_message(self, config: dict, text: str) -> None:
         # 定时更新成功后，把完成消息发送到配置或最近一次指令的会话
