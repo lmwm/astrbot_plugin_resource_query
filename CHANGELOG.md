@@ -1,3 +1,13 @@
+## v6.61.9 (2026-12-10)
+
+### 修复
+
+- **插件指令不再触发默认 LLM**：`main.py` 的 `query_cmd` 与 `_dispatch` 设置 `event.should_call_llm(True)`，`/jm`、`/query update` 等指令由插件自行回复后不再让大模型继续响应。
+
+### 验证
+
+- `compileall` 通过；`ruff check .` 15 条存量无新增。
+
 ## v6.61.8 (2026-12-10)
 
 ### 修复

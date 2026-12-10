@@ -106,6 +106,7 @@ class ResourceQueryPlugin(Star):
     @filter.command("query")
     async def query_cmd(self, event: AstrMessageEvent):
         # /query — 显示帮助，或分发 /query <模块名>
+        event.should_call_llm(True)
         args = parse_args(event, "query")
 
         if not args:
@@ -141,6 +142,8 @@ class ResourceQueryPlugin(Star):
             yield result
 
     async def _dispatch(self, name: str, event: AstrMessageEvent):
+        # 插件指令自行回复，禁用 AstrBot 默认 LLM，避免指令后再触发模型响应
+        event.should_call_llm(True)
         module = self._registry.get_module(name)
         if not module:
             yield event.plain_result(f"× 模块「{name}」未启用")
