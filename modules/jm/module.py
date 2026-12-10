@@ -100,10 +100,12 @@ class _ProgressReporter:
             step = min(100, percent // 25 * 25)
             if chapter == self._chapter and step <= self._step:
                 return
+            first_line = self._chapter == 0
             self._chapter = chapter
             self._step = step
+            prefix = "\n" if first_line else ""
             await self._writer.write(
-                f"下载中：第 {chapter:03d}/{chapters:03d} 章 · "
+                f"{prefix}下载中：第 {chapter:03d}/{chapters:03d} 章 · "
                 f"页 {done:03d}/{total:03d}（{percent:03d}%）\n"
             )
             return
@@ -111,10 +113,12 @@ class _ProgressReporter:
         done = progress.chapter_pages_done
         if chapter == self._chapter and done <= self._pages:
             return
+        first_line = self._chapter == 0
         self._chapter = chapter
         self._pages = done
+        prefix = "\n" if first_line else ""
         await self._writer.write(
-            f"下载中：第 {chapter:03d}/{chapters:03d} 章 · 已下载 {done} 页\n"
+            f"{prefix}下载中：第 {chapter:03d}/{chapters:03d} 章 · 已下载 {done} 页\n"
         )
 
 
@@ -552,7 +556,7 @@ class JMModule(ModuleBase):
 
         page_text = f"{info.page_count:03d}" if info.page_count > 0 else "未知"
         chapter_text = f"{info.chapter_count:03d}"
-        yield f"\n开始下载 JM{album_id}（{chapter_text} 章 / {page_text} 页）…\n"
+        yield f"\n开始下载（{chapter_text} 章 / {page_text} 页）…\n"
 
         config = self._service.config or self.load_module_config()
         task["status"] = "等待下载槽"
