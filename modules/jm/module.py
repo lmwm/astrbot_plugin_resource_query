@@ -83,11 +83,9 @@ _REMOVED_CONFIG_KEYS = (
 
 class _ProgressReporter:
     # 把下载进度按章节与 25% 阈值节流后写入流，避免逐页刷屏
-    _STEPS = (0, 25, 50, 75, 100)
 
-    def __init__(self, writer, album_id: int) -> None:
+    def __init__(self, writer) -> None:
         self._writer = writer
-        self._album_id = album_id
         self._chapter = 0
         self._step = -1
         self._pages = -1
@@ -105,7 +103,7 @@ class _ProgressReporter:
             self._chapter = chapter
             self._step = step
             await self._writer.write(
-                f"下载中：JM{self._album_id} 第 {chapter}/{chapters} 章 · "
+                f"下载中：第 {chapter}/{chapters} 章 · "
                 f"页 {done:03d}/{total:03d}（{percent}%）\n"
             )
             return
@@ -116,8 +114,7 @@ class _ProgressReporter:
         self._chapter = chapter
         self._pages = done
         await self._writer.write(
-            f"下载中：JM{self._album_id} 第 {chapter}/{chapters} 章 · "
-            f"已下载 {done} 页\n"
+            f"下载中：第 {chapter}/{chapters} 章 · 已下载 {done} 页\n"
         )
 
 
@@ -545,7 +542,7 @@ class JMModule(ModuleBase):
             return
 
         # 5 下载；进度同时写入任务表与流式消息
-        reporter = _ProgressReporter(writer, album_id)
+        reporter = _ProgressReporter(writer)
 
         async def record(progress: DownloadProgress) -> None:
             task["progress"] = progress
