@@ -2,6 +2,8 @@
 
 多平台资源查询 AstrBot 插件，采用「一个功能一个模块」的模块化架构。
 
+> 支持的消息平台：官方 QQ 机器人（`qq_official`）与个人微信机器人（`weixin_oc`）。
+
 ## 快速开始
 
 1. **安装**：AstrBot WebUI → 插件管理 → 安装 `astrbot_plugin_resource_query`（或从本仓库安装）。

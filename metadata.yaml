@@ -18,14 +18,15 @@ short_desc: "查询 MiMo 用量、华数流量、JMComic 下载"
 author: "御命"
 
 # 插件版本号（每次更新递增，触发 AstrBot 更新检测）
-version: "6.59.0"
+version: "6.59.1"
 
 # 插件仓库地址（用于插件市场来源归属和安装）
 repo: "https://github.com/lmwm/astrbot_plugin_resource_query"
 
-# 声明支持的消息平台
+# 声明支持的消息平台（官方 QQ 机器人 / 个人微信）
 support_platforms:
-  - aiocqhttp
+  - qq_official
+  - weixin_oc
 
 # 声明兼容的 AstrBot 版本范围
 astrbot_version: ">=4.0.0"

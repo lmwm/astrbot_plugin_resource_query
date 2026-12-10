@@ -1,3 +1,14 @@
+## v6.59.1 (2026-12-10)
+
+### 变更
+
+- **消息支持平台改为官方 QQ 机器人与个人微信**：`metadata.yaml` 的 `support_platforms` 由 `aiocqhttp`（OneBot v11）改为 `qq_official`（官方 QQ 机器人）与 `weixin_oc`（个人微信机器人）。
+
+### 验证
+
+- `metadata.yaml` 解析通过，`support_platforms` 为 `["qq_official", "weixin_oc"]`；`compileall` 通过；`ruff check .` 15 条存量无新增。
+- 实机 `query update` 6.59.0 → 6.59.1 重载成功（待执行）。
+
 ## v6.59.0 (2026-12-10)
 
 ### 变更
