@@ -160,13 +160,13 @@ class UpdateModule(ModuleBase):
 
             try:
                 # 先回应指令，再开始联网检查
-                await say(f"正在检查更新...\n  当前版本: v{current}\n")
+                await say(f"正在检查更新…\n　版本：v{current}\n")
 
                 check = await check_update(proxy, retries, force=force)
                 if check.get("error"):
                     error = str(check["error"])
                     logger.error(f"检查更新失败：{error}")
-                    error_text = f"更新失败:\n  {error}\n"
+                    error_text = f"更新失败：\n　{error}\n"
                     await say(error_text)
                     end("error", error)
                     return {"ok": False, "message": error_text}
@@ -180,8 +180,8 @@ class UpdateModule(ModuleBase):
                     f"需要更新：{'是' if has_update else '否'}"
                 )
                 await say(
-                    f"版本: v{current} → v{latest or '未知'}\n"
-                    f"commit: {remote_commit[:7] or '未知'}\n"
+                    f"版本：v{current} → v{latest or '未知'}\n"
+                    f"提交：{remote_commit[:7] or '未知'}\n"
                 )
 
                 if not force and not has_update:
@@ -199,7 +199,7 @@ class UpdateModule(ModuleBase):
                 if not result.get("ok"):
                     error = str(result.get("error") or "")
                     logger.error(f"更新插件文件失败：{error}")
-                    error_text = f"更新失败:\n  {error}\n"
+                    error_text = f"更新失败：\n　{error}\n"
                     await say(error_text)
                     end("error", error)
                     return {"ok": False, "message": error_text}
@@ -216,7 +216,7 @@ class UpdateModule(ModuleBase):
                 if not reload.get("ok"):
                     error = str(reload.get("error") or "")
                     logger.error(f"插件重载失败：{error}")
-                    error_text = f"更新失败:\n  {error}\n"
+                    error_text = f"更新失败：\n　{error}\n"
                     await say(error_text)
                     end("reload_failed", error)
                     return {"ok": False, "message": error_text}
@@ -225,9 +225,9 @@ class UpdateModule(ModuleBase):
                 end("ok")
 
                 done_text = (
-                    f"更新完成...\n"
-                    f"  当前版本 v{current}\n"
-                    f"  commit: {sha[:7] or '未知'}\n"
+                    f"更新完成…\n"
+                    f"　版本：v{current}\n"
+                    f"　提交：{sha[:7] or '未知'}\n"
                 )
                 await say(done_text)
                 if trigger == "schedule":
@@ -239,7 +239,7 @@ class UpdateModule(ModuleBase):
             except Exception as e:  # noqa: BLE001
                 error = f"{type(e).__name__}: {e}"
                 logger.error(f"更新过程出现异常：{error}")
-                error_text = f"更新失败:\n  {error}\n"
+                error_text = f"更新失败：\n　{error}\n"
                 await say(error_text)
                 end("exception", error)
                 return {"ok": False, "message": error_text}

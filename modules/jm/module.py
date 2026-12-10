@@ -103,8 +103,8 @@ class _ProgressReporter:
             self._chapter = chapter
             self._step = step
             await self._writer.write(
-                f"下载中：第 {chapter}/{chapters} 章 · "
-                f"页 {done:03d}/{total:03d}（{percent}%）\n"
+                f"下载中：第 {chapter:03d}/{chapters:03d} 章 · "
+                f"页 {done:03d}/{total:03d}（{percent:03d}%）\n"
             )
             return
 
@@ -114,7 +114,7 @@ class _ProgressReporter:
         self._chapter = chapter
         self._pages = done
         await self._writer.write(
-            f"下载中：第 {chapter}/{chapters} 章 · 已下载 {done} 页\n"
+            f"下载中：第 {chapter:03d}/{chapters:03d} 章 · 已下载 {done} 页\n"
         )
 
 
@@ -551,7 +551,8 @@ class JMModule(ModuleBase):
             await reporter.report(progress)
 
         page_text = f"{info.page_count:03d}" if info.page_count > 0 else "未知"
-        yield f"\n开始下载 JM{album_id}（{info.chapter_count} 章 / {page_text} 页）…\n"
+        chapter_text = f"{info.chapter_count:03d}"
+        yield f"\n开始下载 JM{album_id}（{chapter_text} 章 / {page_text} 页）…\n"
 
         config = self._service.config or self.load_module_config()
         task["status"] = "等待下载槽"
@@ -587,7 +588,7 @@ class JMModule(ModuleBase):
                 )
             )
 
-        yield f"\n下载完成：JM{album_id}（{result.image_count} 张图片）\n"
+        yield f"\n下载完成：JM{album_id}（{result.image_count:03d} 张图片）\n"
 
     #  任务查询（/jm LS）
 
