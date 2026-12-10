@@ -41,6 +41,7 @@ main.py                     插件入口：只做「注册 + 分发」
         ├── registry.py     模块注册中心
         ├── web.py          GlobalWebApi：Views 全局接口
         ├── commands.py     参数解析与帮助文本
+        ├── streaming.py    流式消息：统一输出与平台降级
         └── result.py       QueryResult：统一的模板渲染
   └── modules/              功能模块层（每个功能一个包）
         ├── mimo/           MiMo 查询

@@ -10,7 +10,8 @@
 
 - `compileall` 通过；`ruff check .` 15 条存量无新增。
 - `.tmp/test_streaming.py` 通过：支持流式与不支持流式两条路径均按预期产出文本。
-- 待实机验证 `jm` 与 `query update` 的单条流式输出及模板配置页移除。
+- 实机 `query update` 6.59.1→6.60.0（`b789833`）重载成功；`jm 1200169`、`jm -F 1200169` 流式输出正常（webchat 分片显示，QQ 官方私聊 C2C 使用原生流式）。
+- 部署目录 `metadata.yaml` 为 6.60.0；JM/update 的模板字段已从配置移除，旧 `config.json` 模板键在加载时清理。
 
 ## v6.59.1 (2026-12-10)
 
